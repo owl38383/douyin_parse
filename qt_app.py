@@ -941,26 +941,30 @@ class MainWindow(QMainWindow):
     def _build_user_tab(self):
         widget = QWidget()
         layout = QVBoxLayout(widget)
+        layout.setSpacing(8)
+        layout.setContentsMargins(8, 8, 8, 8)
 
         row = QHBoxLayout()
+        row.setSpacing(6)
         self.user_input = QLineEdit()
         self.user_input.setPlaceholderText("输入用户主页或视频链接")
         self.user_max_pages = QSpinBox()
         self.user_max_pages.setRange(1, 50)
         self.user_max_pages.setValue(1)
+        self.user_max_pages.setMaximumWidth(60)
         self.user_parse_btn = QPushButton("解析")
         self.user_select_all_btn = QPushButton("全选")
         self.user_clear_all_btn = QPushButton("全不选")
         self.user_download_btn = QPushButton("下载勾选(默认目录)")
         self.user_download_btn.setEnabled(False)
 
-        row.addWidget(self.user_input)
-        row.addWidget(QLabel("max_pages"))
-        row.addWidget(self.user_max_pages)
-        row.addWidget(self.user_parse_btn)
-        row.addWidget(self.user_select_all_btn)
-        row.addWidget(self.user_clear_all_btn)
-        row.addWidget(self.user_download_btn)
+        row.addWidget(QLabel("页数:"), 0)
+        row.addWidget(self.user_max_pages, 0)
+        row.addWidget(self.user_input, 1)
+        row.addWidget(self.user_parse_btn, 0)
+        row.addWidget(self.user_select_all_btn, 0)
+        row.addWidget(self.user_clear_all_btn, 0)
+        row.addWidget(self.user_download_btn, 0)
 
         self.user_table = self._build_table()
         self.user_loading = QProgressBar()
@@ -970,10 +974,10 @@ class MainWindow(QMainWindow):
         self.user_progress.setRange(0, 100)
         self.user_progress.setVisible(False)
 
-        layout.addLayout(row)
-        layout.addWidget(self.user_table)
-        layout.addWidget(self.user_loading)
-        layout.addWidget(self.user_progress)
+        layout.addLayout(row, 0)
+        layout.addWidget(self.user_table, 1)
+        layout.addWidget(self.user_loading, 0)
+        layout.addWidget(self.user_progress, 0)
 
         self.user_parse_btn.clicked.connect(self._on_user_parse)
         self.user_download_btn.clicked.connect(self._on_user_download)
@@ -1031,13 +1035,14 @@ class MainWindow(QMainWindow):
     def _build_table(self):
         table = QTableWidget(0, 6)
         table.setHorizontalHeaderLabels(["选择", "封面", "类型", "文案", "视频ID", "时间"])
-        table.setColumnWidth(0, 60)
-        table.setColumnWidth(1, 200)
-        table.setColumnWidth(2, 100)
-        table.setColumnWidth(3, 320)
-        table.setColumnWidth(4, 180)
-        table.setColumnWidth(5, 180)
+        table.setColumnWidth(0, 50)
+        table.setColumnWidth(1, 120)
+        table.setColumnWidth(2, 80)
+        table.setColumnWidth(3, 280)
+        table.setColumnWidth(4, 160)
+        table.setColumnWidth(5, 150)
         table.verticalHeader().setVisible(False)
+        table.verticalHeader().setDefaultSectionSize(80)
         table.setAlternatingRowColors(True)
         table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
         return table
@@ -1338,7 +1343,6 @@ class MainWindow(QMainWindow):
     def _append_row(self, table: QTableWidget, info: dict):
         row = table.rowCount()
         table.insertRow(row)
-        table.setRowHeight(row, 110)
 
         check_item = QTableWidgetItem()
         check_item.setCheckState(Qt.Unchecked)
@@ -1347,11 +1351,11 @@ class MainWindow(QMainWindow):
         table.setItem(row, 0, check_item)
 
         cover_label = QLabel()
-        cover_label.setFixedSize(180, 100)
+        cover_label.setFixedSize(110, 70)
         cover_label.setAlignment(Qt.AlignCenter)
-        cover_label.setStyleSheet("background: #1b1f2a; border-radius: 6px;")
+        cover_label.setStyleSheet("background: #1b1f2a; border-radius: 4px;")
         if info.get("cover_url"):
-            self._set_cover(cover_label, info["cover_url"], 180, 100)
+            self._set_cover(cover_label, info["cover_url"], 110, 70)
         table.setCellWidget(row, 1, cover_label)
 
         # Content type column

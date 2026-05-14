@@ -1,0 +1,68 @@
+TokenManager:
+  douyin:
+    headers:
+      Accept-Language: zh-CN,zh;q=0.9
+      Cookie: enter_pc_once=1; UIFID_TEMP=b684c79658e5909c916769b2e80c406ed39ea89d6c7cce823581f3f595501a34cb547608c7035b2a74bbfc6f0fc91a7425625ebb7aa4cecfef9db081ec54c0a7b74a50bb6bbad1dda0073eeb3a1e025002aae3f4e0358ff0cc8b14cb2c979a9ef4413cde375682ebab2d8a8798f82073;
+        s_v_web_id=verify_mop2nhvm_Cv8g3Hul_SSUd_4y0m_A9Ke_8esVHpO9hzPh; hevc_supported=true;
+        dy_swidth=2048; dy_sheight=1152; fpk1=U2FsdGVkX19HFfNQXTPgWCJFf0rYArXpp6CLE6C+KURLTmEjPVcsEiidww7036qbGKohCMt/oQWpga2FRgIfTQ==;
+        fpk2=b87543ecbc0ba610d9f06f9f2c432a46; is_dash_user=1; passport_csrf_token=fef0cd7878e3df0220cb5e590614affc;
+        passport_csrf_token_default=fef0cd7878e3df0220cb5e590614affc; bd_ticket_guard_client_web_domain=2;
+        is_staff_user=false; has_biz_token=false; __security_server_data_status=1;
+        DiscoverFeedExposedAd=%7B%7D; SelfTabRedDotControl=%5B%5D; UIFID=b684c79658e5909c916769b2e80c406ed39ea89d6c7cce823581f3f595501a34cb547608c7035b2a74bbfc6f0fc91a7425625ebb7aa4cecfef9db081ec54c0a73b4a5de0e29d37dce3e209527e70f8e9cbd9a377f6cf9e3988481b7a54a25207038dd45457de350918542db5e98bcbd3a4b9f94ccae1733964d304c2edcc08e55e1aa2737134781fcf8d144bc0a0ec881c3c96c156b7b4351f825343f22cc73709589f7e39e1a6361ad9743c9c605350;
+        volume_info=%7B%22isUserMute%22%3Afalse%2C%22isMute%22%3Atrue%2C%22volume%22%3A0.5%7D;
+        my_rd=2; d_ticket=a1d9c30ee55bb51763dc09927ebef6ed0b1da; n_mh=moE1Ogwv9jEM4JPGD5FACreJmnfxNusprflcCNO4ruE;
+        __security_mc_1_s_sdk_cert_key=f71a8538-4414-bfdd; __security_mc_1_s_sdk_crypt_sdk=b28923eb-4d50-b566;
+        __druidClientInfo=JTdCJTIyY2xpZW50V2lkdGglMjIlM0E1ODUlMkMlMjJjbGllbnRIZWlnaHQlMjIlM0E5NzElMkMlMjJ3aWR0aCUyMiUzQTU4NSUyQyUyMmhlaWdodCUyMiUzQTk3MSUyQyUyMmRldmljZVBpeGVsUmF0aW8lMjIlM0ExLjI1JTJDJTIydXNlckFnZW50JTIyJTNBJTIyTW96aWxsYSUyRjUuMCUyMChXaW5kb3dzJTIwTlQlMjAxMC4wJTNCJTIwV2luNjQlM0IlMjB4NjQpJTIwQXBwbGVXZWJLaXQlMkY1MzcuMzYlMjAoS0hUTUwlMkMlMjBsaWtlJTIwR2Vja28pJTIwQ2hyb21lJTJGMTQ3LjAuMC4wJTIwU2FmYXJpJTJGNTM3LjM2JTIyJTdE;
+        playRecommendGuideTagCount=7; totalRecommendGuideTagCount=7; FOLLOW_NUMBER_YELLOW_POINT_INFO=%22MS4wLjABAAAAyltR_hquSMuCjHTuEOCiE0_H0Bh7bXQHfMuSVz8LgclUknPzf-pgjkPhxdsuWsdU%2F1778169600000%2F0%2F1778163226913%2F0%22;
+        passport_mfa_token=CjeTH7eFZphwz6Po19XlmEL5gJL%2FQ0QstA%2FiajyKMWcm3N8u0c%2F5yprrDjQXpbLGtHvSs8zL1ogRGkoKPAAAAAAAAAAAAABQaPAinv8%2FTCeDIUx%2FP%2FwNAj9w6RMSRPL8llYB9DROF7p21ZyvnIkH7L7EQ2JK8LLD0hDYlpEOGPax0WwgAiIBA1LT0fs%3D;
+        passport_assist_user=CkH3KPF_1YJnrHqq1JXYZoklbqG4nbwj3QrTbEZcCIsK9X9N4fKDslLr2bugtVtR3jeS1xQhP7Z6E01nEhKTXhBwRRpKCjwAAAAAAAAAAAAAUGhBhhb_XWG2r9NLiNUsyD6n3UiRrBJYtO5XmGn5Gwivu2qJBnQAS-Miildx8jN1AY4QqZiRDhiJr9ZUIAEiAQMTnRC3;
+        sid_guard=1194bdfaa44b9a767d1628c4b644f7cb%7C1778508497%7C5184000%7CFri%2C+10-Jul-2026+14%3A08%3A17+GMT;
+        uid_tt=ff3b0604df1afc8d0c1d610876c3f5ac; uid_tt_ss=ff3b0604df1afc8d0c1d610876c3f5ac;
+        sid_tt=1194bdfaa44b9a767d1628c4b644f7cb; sessionid=1194bdfaa44b9a767d1628c4b644f7cb;
+        sessionid_ss=1194bdfaa44b9a767d1628c4b644f7cb; session_tlb_tag=sttt%7C5%7CEZS9-qRLmnZ9FijEtkT3y__________DyoJbmgmnGMHkZOmwk3UKUm5F_uTwCeig8l08aa1a59o%3D;
+        sid_ucp_v1=1.0.0-KDY1OThiZjAzMmVlYzFlYmQzZGE1MmRkNDUzZWU1YmUyYTBkMWEzMzcKIQjMmPHPto3PBhDRxYfQBhjvMSAMMK7A2p0GOAVA-wdIBBoCbHEiIDExOTRiZGZhYTQ0YjlhNzY3ZDE2MjhjNGI2NDRmN2Ni;
+        ssid_ucp_v1=1.0.0-KDY1OThiZjAzMmVlYzFlYmQzZGE1MmRkNDUzZWU1YmUyYTBkMWEzMzcKIQjMmPHPto3PBhDRxYfQBhjvMSAMMK7A2p0GOAVA-wdIBBoCbHEiIDExOTRiZGZhYTQ0YjlhNzY3ZDE2MjhjNGI2NDRmN2Ni;
+        __security_mc_1_s_sdk_sign_data_key_web_protect=68f44939-4f36-b4ce; login_time=1778508495401;
+        _bd_ticket_crypt_cookie=4e08b3d95ce45fa6d773755c6cc41746; publish_badge_show_info=%220%2C0%2C0%2C1778679044242%22;
+        __ac_signature=_02B4Z6wo00f01xQedNQAAIDCbveAMG7siDcUPnBAAK8N1d; douyin.com;
+        device_web_cpu_core=12; device_web_memory_size=32; architecture=amd64; is_support_rtm_web_ts=1;
+        stream_recommend_feed_params=%22%7B%5C%22cookie_enabled%5C%22%3Atrue%2C%5C%22screen_width%5C%22%3A2048%2C%5C%22screen_height%5C%22%3A1152%2C%5C%22browser_online%5C%22%3Atrue%2C%5C%22cpu_core_num%5C%22%3A12%2C%5C%22device_memory%5C%22%3A32%2C%5C%22downlink%5C%22%3A10%2C%5C%22effective_type%5C%22%3A%5C%224g%5C%22%2C%5C%22round_trip_time%5C%22%3A0%7D%22;
+        FOLLOW_LIVE_POINT_INFO=%22MS4wLjABAAAAyltR_hquSMuCjHTuEOCiE0_H0Bh7bXQHfMuSVz8LgclUknPzf-pgjkPhxdsuWsdU%2F1778774400000%2F0%2F1778721549182%2F0%22;
+        bd_ticket_guard_client_data=eyJiZC10aWNrZXQtZ3VhcmQtdmVyc2lvbiI6MiwiYmQtdGlja2V0LWd1YXJkLWl0ZXJhdGlvbi12ZXJzaW9uIjoxLCJiZC10aWNrZXQtZ3VhcmQtcmVlLXB1YmxpYy1rZXkiOiJCTVdnSW1ybXJOMzdDMHhJeDlpd3hTNVZGTm1VN1oxMkIrZjhYaVdlYjlNcWZGQUEzWGEwWDhuYTBBU29wOFVncE1ERWFaMWFFLzNReXFRaytIU2tlVTg9IiwiYmQtdGlja2V0LWd1YXJkLXdlYi12ZXJzaW9uIjoyfQ%3D%3D;
+        strategyABtestKey=%221778721549.396%22; ttwid=1%7CgSTVwX7hEA4nAiZ7YyfasqGygukK3uGe6WQPbZwzPfE%7C1778721553%7Cc62519ccfc4b0994b0e292f1d45bc278709ef7507705d6006b5255c5617a3f40;
+        biz_trace_id=2869111a; bd_ticket_guard_client_data_v2=eyJyZWVfcHVibGljX2tleSI6IkJNV2dJbXJtck4zN0MweEl4OWl3eFM1VkZObVU3WjEyQitmOFhpV2ViOU1xZkZBQTNYYTBYOG5hMEFTb3A4VWdwTURFYVoxYUUvM1F5cVFrK0hTa2VVOD0iLCJ0c19zaWduIjoidHMuMi4xODNiYWVhNjc3NGE2NzE1MGEwODZkN2Y4NDA5Y2JkYmZiYjY0MGZhNWUyMDU4N2IyNmE2NTVmMWYzNzlmOTM3YzRmYmU4N2QyMzE5Y2YwNTMxODYyNGNlZGExNDkxMWNhNDA2ZGVkYmViZWRkYjJlMzBmY2U4ZDRmYTAyNTc1ZCIsInJlcV9jb250ZW50Ijoic2VjX3RzIiwicmVxX3NpZ24iOiJMMThYRmRQaDFuUnM1R1FqTVlVbC9LVFA4UGxwOHE3WkNUYTU5aENFaHFZPSIsInNlY190cyI6IiNtWllxcHRTVTFvS2ZydTZwK295NHpCckFReDQzNjdveTFSdHZqdGNGTDFBbU9GTkhQbGhHT2V0UU50disifQ%3D%3D;
+        home_can_add_dy_2_desktop=%221%22; download_guide=%223%2F20260514%2F0%22;
+        IsDouyinActive=false; odin_tt=4aaba57a1f22ea99a75f237d9cdcc275664cf53e05643d8659619368cb7db4db0c23e2c8e266f1060843432770240c8a148ec887b58f26ec64a80b63518c0128
+      Referer: https://www.douyin.com/
+      User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
+        like Gecko) Chrome/130.0.0.0 Safari/537.36
+    msToken:
+      User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
+        like Gecko) Chrome/130.0.0.0 Safari/537.36
+      dataType: '1'
+      magic: 0123456789abcdef
+      strData: ''
+      url: https://www.douyin.com/passport/general/login_guides/verify/?created_sdk_version=2.2.7-beta.6
+      version: 2.2.7-beta.6
+    proxies:
+      http: null
+      https: null
+    ttwid:
+      data: '{"region":"cn","aid":1768,"needFid":false,"service":"www.ixigua.com","migrate_info":{"ticket":"","source":"node"},"cbUrlProtocol":"https","union":true}'
+      url: https://ttwid.bytedance.com/ttwid/union/register/
+settings:
+  default_count: 20
+  download_dir: ./downloads
+  max_pages: 20
+  max_retries: 3
+  timeout: 10
+user_query_history:
+- display: 小熙。|https://www.douyin.com/user/MS4wLjABAAAAKqTbtohpm4pTF1QtgK1HK_4GSxWAiHmuHfO9AtEcJrIuSTP_Q7EV7w_h1Gzb03tS
+  nickname: 小熙。
+  url: https://www.douyin.com/user/MS4wLjABAAAAKqTbtohpm4pTF1QtgK1HK_4GSxWAiHmuHfO9AtEcJrIuSTP_Q7EV7w_h1Gzb03tS
+- display: 多姿女鞋|https://www.douyin.com/user/MS4wLjABAAAAbhL1RnkF9DWlBbIi3OGacGj9mWATD4T2l2ofvpuEVubwxN5Ng3GxAlR2sZ_g_gdU
+  nickname: 多姿女鞋
+  url: https://www.douyin.com/user/MS4wLjABAAAAbhL1RnkF9DWlBbIi3OGacGj9mWATD4T2l2ofvpuEVubwxN5Ng3GxAlR2sZ_g_gdU
+- display: https://v.douyin.com/h_VTiSDVzXg/
+  nickname: ''
+  url: https://v.douyin.com/h_VTiSDVzXg/
