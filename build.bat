@@ -1,0 +1,1 @@
+pyinstaller --name douyin_app --onedir --windowed --add-data "config.yaml;." --hidden-import playwright --hidden-import gmssl qt_app.py

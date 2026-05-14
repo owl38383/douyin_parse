@@ -57,12 +57,12 @@ settings:
   max_retries: 3
   timeout: 10
 user_query_history:
-- display: 小熙。|https://www.douyin.com/user/MS4wLjABAAAAKqTbtohpm4pTF1QtgK1HK_4GSxWAiHmuHfO9AtEcJrIuSTP_Q7EV7w_h1Gzb03tS
-  nickname: 小熙。
-  url: https://www.douyin.com/user/MS4wLjABAAAAKqTbtohpm4pTF1QtgK1HK_4GSxWAiHmuHfO9AtEcJrIuSTP_Q7EV7w_h1Gzb03tS
 - display: 多姿女鞋|https://www.douyin.com/user/MS4wLjABAAAAbhL1RnkF9DWlBbIi3OGacGj9mWATD4T2l2ofvpuEVubwxN5Ng3GxAlR2sZ_g_gdU
   nickname: 多姿女鞋
   url: https://www.douyin.com/user/MS4wLjABAAAAbhL1RnkF9DWlBbIi3OGacGj9mWATD4T2l2ofvpuEVubwxN5Ng3GxAlR2sZ_g_gdU
+- display: 小熙。|https://www.douyin.com/user/MS4wLjABAAAAKqTbtohpm4pTF1QtgK1HK_4GSxWAiHmuHfO9AtEcJrIuSTP_Q7EV7w_h1Gzb03tS
+  nickname: 小熙。
+  url: https://www.douyin.com/user/MS4wLjABAAAAKqTbtohpm4pTF1QtgK1HK_4GSxWAiHmuHfO9AtEcJrIuSTP_Q7EV7w_h1Gzb03tS
 - display: https://v.douyin.com/h_VTiSDVzXg/
   nickname: ''
   url: https://v.douyin.com/h_VTiSDVzXg/
