@@ -1,22 +1,30 @@
-"""
-抖音全功能GUI启动脚本
-"""
+"""Entry point for the Douyin GUI application."""
+
+from __future__ import annotations
+
 import sys
-import os
+from pathlib import Path
 
-# 添加项目根目录到Python路径
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# Add project root to Python path
+project_root = Path(__file__).parent
+sys.path.insert(0, str(project_root))
 
-if __name__ == "__main__":
+
+def main() -> int:
+    """Run the Douyin GUI application."""
     try:
         from PySide6.QtWidgets import QApplication
         from gui.main import DouyinGUIApp
-        
+
         app = QApplication(sys.argv)
         window = DouyinGUIApp()
         window.show()
-        sys.exit(app.exec())
+        return app.exec()
     except ImportError as e:
         print(f"错误: 缺少必要的依赖: {e}")
         print("请运行: pip install -r requirements.txt")
-        sys.exit(1)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
