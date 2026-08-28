@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import datetime
 import inspect
+import json
 import os
 import sys
 import time
@@ -85,15 +86,29 @@ STATUS_DOWNLOADING = Qt.blue
 DEFAULT_PAGE_SIZE = 20
 DEFAULT_COMMENT_COUNT = 20
 MAX_HISTORY_ITEMS = 20
-THUMBNAIL_WIDTH = 120
-THUMBNAIL_HEIGHT = 80
 DESCRIPTION_MAX_LENGTH = 30
 USER_CONTENT_DESC_MAX_LENGTH = 50
+MAX_QUALITY_DOWNLOAD_OPTIONS = 5
+THUMBNAIL_WIDTH = 120
+THUMBNAIL_HEIGHT = 80
+
+
+class SortableTableWidgetItem(QTableWidgetItem):
+    """A table item whose numeric value is used when the column is sorted."""
+
+    def __init__(self, text: str, sort_value: int) -> None:
+        super().__init__(text)
+        self.sort_value = sort_value
+
+    def __lt__(self, other: QTableWidgetItem) -> bool:
+        if isinstance(other, SortableTableWidgetItem):
+            return self.sort_value < other.sort_value
+        return super().__lt__(other)
 
 class WorkerThread(QThread):
     """Worker thread for executing async or sync functions."""
 
-    finished = Signal(object)
+    result_ready = Signal(object)
     error = Signal(str)
     progress = Signal(int)
 
@@ -110,7 +125,7 @@ class WorkerThread(QThread):
                 loop = asyncio.new_event_loop()
                 asyncio.set_event_loop(loop)
                 result = loop.run_until_complete(result)
-            self.finished.emit(result)
+            self.result_ready.emit(result)
         except Exception as e:
             self.error.emit(str(e))
 
@@ -120,7 +135,8 @@ class BatchDownloadWorker(QThread):
 
     progress = Signal(int, int, str)
     finished_signal = Signal(int, int, str)
-    status_update = Signal(str, str)
+    status_update = Signal(str, str, str)
+    file_progress = Signal(str, str, int, int)
 
     def __init__(
         self,
@@ -145,7 +161,7 @@ class BatchDownloadWorker(QThread):
         for i, aweme_id in enumerate(self.aweme_ids):
             try:
                 self.progress.emit(i + 1, total, f"正在下载 {aweme_id}...")
-                self.status_update.emit(aweme_id, "下载中...")
+                self.status_update.emit(aweme_id, "", "下载中...")
 
                 loop = asyncio.new_event_loop()
                 asyncio.set_event_loop(loop)
@@ -156,13 +172,23 @@ class BatchDownloadWorker(QThread):
                 if content_type == "video":
                     qualities = VideoParser.extract_video_qualities(data)
                     if qualities:
-                        url = self._select_quality_url(qualities, self.quality)
+                        selected_quality = self._select_quality(qualities, self.quality)
                         filename = f"{aweme_id}.mp4"
-                        self.parser.download_video(url, self.save_dir, filename)
-                        self.status_update.emit(aweme_id, "成功")
+                        self.parser.download_video(
+                            selected_quality["url"],
+                            self.save_dir,
+                            filename,
+                            backup_urls=selected_quality.get("backup_urls", []),
+                            progress_callback=lambda downloaded, total: self.file_progress.emit(
+                                aweme_id, selected_quality.get("ratio", ""), downloaded, total
+                            ),
+                        )
+                        self.status_update.emit(
+                            aweme_id, selected_quality.get("ratio", ""), "成功"
+                        )
                         downloaded += 1
                     else:
-                        self.status_update.emit(aweme_id, "失败")
+                        self.status_update.emit(aweme_id, "", "失败")
                         failed += 1
                 else:
                     image_data = VideoParser.extract_image_data(data)
@@ -171,28 +197,69 @@ class BatchDownloadWorker(QThread):
                         self.parser.download_images(
                             image_data["image_urls"], img_dir, image_data.get("is_live", False)
                         )
-                        self.status_update.emit(aweme_id, "成功")
+                        self.status_update.emit(aweme_id, "", "成功")
                         downloaded += 1
                     else:
-                        self.status_update.emit(aweme_id, "失败")
+                        self.status_update.emit(aweme_id, "", "失败")
                         failed += 1
             except Exception as e:
                 print(f"下载失败 {aweme_id}: {e}")
-                self.status_update.emit(aweme_id, "失败")
+                self.status_update.emit(aweme_id, "", "失败")
                 failed += 1
 
         self.finished_signal.emit(downloaded, failed, self.save_dir)
 
     @staticmethod
-    def _select_quality_url(qualities: list[dict], target_quality: str | None) -> str:
+    def _select_quality(qualities: list[dict], target_quality: str | None) -> dict:
+        """Return the requested quality, or the best available one for this video."""
         if not target_quality:
-            return qualities[0]["url"]
+            # ``extract_video_qualities`` orders entries by bitrate (then ratio),
+            # so the first item is the best available option for this video.
+            return qualities[0]
 
         for q in qualities:
             if q.get("ratio") == target_quality:
-                return q["url"]
+                return q
 
-        return qualities[0]["url"]
+        return qualities[0]
+
+
+class QualityDownloadWorker(QThread):
+    """Download one explicitly selected video quality without blocking the GUI."""
+
+    completed = Signal(str)
+    failed = Signal(str)
+    progress = Signal(int, int)
+
+    def __init__(
+        self,
+        parser: VideoParser,
+        url: str,
+        backup_urls: list[str],
+        save_dir: str,
+        filename: str,
+    ) -> None:
+        super().__init__()
+        self.parser = parser
+        self.url = url
+        self.backup_urls = backup_urls
+        self.save_dir = save_dir
+        self.filename = filename
+
+    def run(self) -> None:
+        try:
+            save_path = self.parser.download_video(
+                self.url,
+                self.save_dir,
+                self.filename,
+                backup_urls=self.backup_urls,
+                progress_callback=lambda downloaded, total: self.progress.emit(
+                    downloaded, total
+                ),
+            )
+            self.completed.emit(save_path)
+        except Exception as error:
+            self.failed.emit(str(error))
 
 class DouyinGUIApp(QMainWindow):
     """Main GUI application for Douyin video tools."""
@@ -213,9 +280,12 @@ class DouyinGUIApp(QMainWindow):
         )
         self.current_thread: WorkerThread | None = None
         self.current_sec_user_id: str | None = None
-        self.network_managers: list[QNetworkAccessManager] = []
+        self._thumbnail_manager: QNetworkAccessManager | None = None
         self.all_selected = False
         self.batch_download_worker: BatchDownloadWorker | None = None
+        self.quality_download_workers: list[QualityDownloadWorker] = []
+        self._video_sort_orders: dict[int, Qt.SortOrder] = {}
+        self._quality_buttons: dict[tuple[str, str], list[QPushButton]] = {}
 
         # Pagination state
         self.current_page = 1
@@ -272,12 +342,23 @@ class DouyinGUIApp(QMainWindow):
         layout.addWidget(self.status_label)
 
         self.video_table = QTableWidget()
-        self.video_table.setColumnCount(11)
+        self.video_table.setColumnCount(16)
         self.video_table.setHorizontalHeaderLabels(
-            ["选择", "缩略图", "视频ID", "描述", "作者", "发布时间", "时长/图片", "点赞", "评论", "分享", "状态"]
+            [
+                "选择", "缩略图", "视频ID", "描述", "作者", "发布时间", "时长/图片", "点赞", "评论", "分享", "状态",
+                "码率 1", "码率 2", "码率 3", "码率 4", "码率 5",
+            ]
         )
         self.video_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.video_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+        self.video_table.horizontalHeader().setSectionResizeMode(
+            VideoTableColumns.THUMBNAIL, QHeaderView.Fixed
+        )
+        self.video_table.setColumnWidth(VideoTableColumns.THUMBNAIL, THUMBNAIL_WIDTH)
+        for column in range(11, 11 + MAX_QUALITY_DOWNLOAD_OPTIONS):
+            self.video_table.horizontalHeader().setSectionResizeMode(
+                column, QHeaderView.ResizeToContents
+            )
         self.video_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.video_table.verticalHeader().setDefaultSectionSize(80)
         self.video_table.setIconSize(QSize(THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT))
@@ -290,6 +371,7 @@ class DouyinGUIApp(QMainWindow):
         bottom_layout.addWidget(QLabel("下载分辨率:"))
         self.quality_combo = QComboBox()
         self.quality_combo.setMinimumWidth(180)
+        self.quality_combo.addItem("自动（每个视频最高可用）", None)
         bottom_layout.addWidget(self.quality_combo)
         self.quality_info = QLabel("")
         bottom_layout.addWidget(self.quality_info)
@@ -299,6 +381,15 @@ class DouyinGUIApp(QMainWindow):
         self.download_progress.setMaximumWidth(200)
         self.download_progress.setVisible(False)
         bottom_layout.addWidget(self.download_progress)
+
+        self.file_download_progress = QProgressBar()
+        self.file_download_progress.setMaximumWidth(180)
+        self.file_download_progress.setVisible(False)
+        bottom_layout.addWidget(self.file_download_progress)
+
+        self.download_size_label = QLabel("")
+        self.download_size_label.setVisible(False)
+        bottom_layout.addWidget(self.download_size_label)
 
         download_selected_btn = QPushButton("下载选中")
         download_selected_btn.setMinimumWidth(100)
@@ -552,23 +643,35 @@ class DouyinGUIApp(QMainWindow):
         group.setLayout(layout1)
         layout.addWidget(group)
 
-        api_group = QGroupBox("API服务信息")
-        api_layout = QVBoxLayout()
-        api_info = QLabel(
-            "API服务地址: http://localhost:8000\n"
-            "API文档地址: http://localhost:8000/docs\n\n"
-            "启动API服务: python start_api.py\n"
-            "启动GUI程序: python start_gui.py"
-        )
-        api_layout.addWidget(api_info)
-        api_group.setLayout(api_layout)
-        layout.addWidget(api_group)
-
         layout.addStretch()
 
         return widget
     
     # ==================== Video Download Methods ====================
+
+    def _cleanup_thread(self) -> None:
+        """Disconnect and clean up the current worker thread."""
+        if self.current_thread is not None and self.current_thread.isRunning():
+            try:
+                self.current_thread.result_ready.disconnect()
+            except (TypeError, RuntimeError):
+                pass
+            try:
+                self.current_thread.error.disconnect()
+            except (TypeError, RuntimeError):
+                pass
+            self.current_thread.quit()
+            self.current_thread.wait(3000)
+
+    def _start_worker(self, worker: WorkerThread, on_result: Any, on_error: Any = None) -> None:
+        """Safely start a worker thread, cleaning up any previous one."""
+        self._cleanup_thread()
+        self.current_thread = worker
+        worker.result_ready.connect(on_result)
+        if on_error is None:
+            on_error = self.on_error
+        worker.error.connect(on_error)
+        worker.start()
 
     def parse_videos(self) -> None:
         """Parse video URLs and fetch video information."""
@@ -595,10 +698,10 @@ class DouyinGUIApp(QMainWindow):
             self.status_label.setText("无法提取任何视频ID，请检查链接格式")
             return
 
-        self.current_thread = WorkerThread(self.fetch_multiple_videos, aweme_ids)
-        self.current_thread.finished.connect(self.on_videos_fetched)
-        self.current_thread.error.connect(self.on_error)
-        self.current_thread.start()
+        self._start_worker(
+            WorkerThread(self.fetch_multiple_videos, aweme_ids),
+            self.on_videos_fetched,
+        )
 
     def fetch_multiple_videos(self, aweme_ids: list[str]) -> list[dict]:
         """Fetch multiple video data from Douyin API."""
@@ -620,12 +723,30 @@ class DouyinGUIApp(QMainWindow):
             self.status_label.setText("解析失败，请检查链接或网络")
             return
 
-        self.video_table.setRowCount(len(data_list))
+        valid_data: list[tuple[dict, dict]] = []
+        skipped_count = 0
+        for data in data_list:
+            if not isinstance(data, dict):
+                skipped_count += 1
+                continue
+            aweme_detail = data.get("aweme_detail")
+            aweme = aweme_detail if isinstance(aweme_detail, dict) else data
+            if not isinstance(aweme, dict) or not aweme.get("aweme_id"):
+                skipped_count += 1
+                continue
+            valid_data.append((data, aweme))
+
+        if not valid_data:
+            self.status_label.setText("未获取到有效视频数据，请检查链接、Cookie 或网络")
+            return
+
+        self.video_table.setSortingEnabled(False)
+        self.video_table.setRowCount(len(valid_data))
+        self._quality_buttons.clear()
 
         all_qualities: dict[str, int] = {}
 
-        for i, data in enumerate(data_list):
-            aweme = data.get("aweme_detail", data)
+        for i, (data, aweme) in enumerate(valid_data):
 
             aweme_id = aweme.get("aweme_id", "")
             desc = aweme.get("desc", "")[:DESCRIPTION_MAX_LENGTH]
@@ -649,7 +770,9 @@ class DouyinGUIApp(QMainWindow):
                 images = aweme.get("images", [])
                 duration_str = f"{len(images)}张" if images else "-"
 
-            cover = video.get("cover", {})
+            # ``dynamic_cover`` matches the vertical cover shown by Douyin's
+            # player.  The generic ``cover`` field can be a cropped preview.
+            cover = video.get("dynamic_cover") or video.get("cover") or {}
             cover_list = cover.get("url_list", [])
             cover_url = cover_list[0] if cover_list else ""
 
@@ -670,21 +793,46 @@ class DouyinGUIApp(QMainWindow):
                 thumb_item = QTableWidgetItem()
                 thumb_item.setData(Qt.UserRole, cover_url)
                 self.video_table.setItem(i, VideoTableColumns.THUMBNAIL, thumb_item)
-                self.load_thumbnail(i, cover_url)
+                self.load_thumbnail(thumb_item, cover_url)
             else:
                 self.video_table.setItem(i, VideoTableColumns.THUMBNAIL, QTableWidgetItem("-"))
 
             self.video_table.setItem(i, VideoTableColumns.VIDEO_ID, QTableWidgetItem(str(aweme_id)))
             self.video_table.setItem(i, VideoTableColumns.DESCRIPTION, QTableWidgetItem(desc))
             self.video_table.setItem(i, VideoTableColumns.AUTHOR, QTableWidgetItem(author))
-            self.video_table.setItem(i, VideoTableColumns.PUBLISH_TIME, QTableWidgetItem(publish_time))
+            self.video_table.setItem(
+                i,
+                VideoTableColumns.PUBLISH_TIME,
+                SortableTableWidgetItem(publish_time, create_time),
+            )
             self.video_table.setItem(i, VideoTableColumns.DURATION, QTableWidgetItem(duration_str))
-            self.video_table.setItem(i, VideoTableColumns.LIKES, QTableWidgetItem(str(digg_count)))
+            self.video_table.setItem(
+                i,
+                VideoTableColumns.LIKES,
+                SortableTableWidgetItem(str(digg_count), digg_count),
+            )
             self.video_table.setItem(i, VideoTableColumns.COMMENTS, QTableWidgetItem(str(comment_count)))
             self.video_table.setItem(i, VideoTableColumns.SHARES, QTableWidgetItem(str(share_count)))
             self.video_table.setItem(i, VideoTableColumns.STATUS, QTableWidgetItem("待下载"))
 
+            for option_index, quality in enumerate(self._top_distinct_qualities(qualities)):
+                button = QPushButton(quality["quality_label"])
+                button.setToolTip("下载此码率档位")
+                button.setProperty("default_label", quality["quality_label"])
+                self._quality_buttons.setdefault(
+                    (str(aweme_id), quality.get("ratio", "")), []
+                ).append(button)
+                button.clicked.connect(
+                    lambda checked=False, aid=str(aweme_id), q=quality, btn=button:
+                    self.download_selected_quality(aid, q, btn)
+                )
+                self.video_table.setCellWidget(i, 11 + option_index, button)
+
         self.quality_combo.clear()
+        # A global resolution can downgrade videos which do not offer that
+        # resolution. Keep automatic selection as the default so every item
+        # uses its own highest-quality source.
+        self.quality_combo.addItem("自动（每个视频最高可用）", None)
         sorted_qualities = sorted(all_qualities.items(), key=lambda x: x[1], reverse=True)
         for ratio, bit_rate in sorted_qualities:
             size_mb = bit_rate / 8 / 1024 / 1024 if bit_rate else 0
@@ -696,16 +844,20 @@ class DouyinGUIApp(QMainWindow):
             size_mb = best_bit_rate / 8 / 1024 / 1024 if best_bit_rate else 0
             self.quality_info.setText(f"最高: {best_ratio} ({best_bit_rate // 1000}Kbps, ~{size_mb:.1f}MB/min)")
 
-        self.status_label.setText(f"共解析到 {len(data_list)} 个视频")
+        self.video_table.setSortingEnabled(True)
+        message = f"共解析到 {len(valid_data)} 个视频"
+        if skipped_count:
+            message += f"，已跳过 {skipped_count} 条无效数据"
+        self.status_label.setText(message)
     
-    def load_thumbnail(self, row: int, url: str) -> None:
+    def load_thumbnail(self, item: QTableWidgetItem, url: str) -> None:
         """Asynchronously load video thumbnail."""
-        manager = QNetworkAccessManager(self)
-        self.network_managers.append(manager)
+        if self._thumbnail_manager is None:
+            self._thumbnail_manager = QNetworkAccessManager(self)
         request = QNetworkRequest(QUrl(url))
         request.setRawHeader(b"User-Agent", b"Mozilla/5.0")
         request.setRawHeader(b"Referer", b"https://www.douyin.com/")
-        reply = manager.get(request)
+        reply = self._thumbnail_manager.get(request)
 
         def on_finished() -> None:
             try:
@@ -715,19 +867,117 @@ class DouyinGUIApp(QMainWindow):
                     pixmap.loadFromData(data)
                     if not pixmap.isNull():
                         scaled = pixmap.scaled(
-                            THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT,
-                            Qt.KeepAspectRatio, Qt.SmoothTransformation
+                            THUMBNAIL_WIDTH,
+                            THUMBNAIL_HEIGHT,
+                            Qt.KeepAspectRatio,
+                            Qt.SmoothTransformation,
                         )
-                        icon = QIcon(scaled)
-                        item = self.video_table.item(row, VideoTableColumns.THUMBNAIL)
-                        if item:
-                            item.setIcon(icon)
-                            item.setText("")
+                        item.setIcon(QIcon(scaled))
+                        item.setText("")
             except Exception as e:
                 print(f"加载缩略图失败: {e}")
             reply.deleteLater()
 
         reply.finished.connect(on_finished)
+
+    @staticmethod
+    def _top_distinct_qualities(qualities: list[dict]) -> list[dict]:
+        """Return at most five quality tiers, excluding CDN mirrors of one tier."""
+        top_qualities: list[dict] = []
+        seen_tiers: set[tuple[int, str]] = set()
+        for quality in qualities:
+            tier = (quality.get("bit_rate", 0), quality.get("ratio", ""))
+            if tier in seen_tiers:
+                continue
+            seen_tiers.add(tier)
+            top_qualities.append(quality)
+            if len(top_qualities) == MAX_QUALITY_DOWNLOAD_OPTIONS:
+                break
+        return top_qualities
+
+    def download_selected_quality(
+        self, aweme_id: str, quality: dict, button: QPushButton
+    ) -> None:
+        """Download one quality button from the video table."""
+        url = quality.get("url")
+        if not url:
+            QMessageBox.warning(self, "下载失败", "该码率没有可用下载地址")
+            return
+
+        save_dir = self.config.get("settings.download_dir", "./downloads")
+        try:
+            os.makedirs(save_dir, exist_ok=True)
+        except OSError as error:
+            QMessageBox.warning(self, "下载失败", f"无法创建下载目录: {error}")
+            return
+
+        bit_rate = quality.get("bit_rate", 0)
+        filename = f"{aweme_id}_{bit_rate // 1000}Kbps.mp4"
+        button.setEnabled(False)
+        self.status_label.setText(f"正在下载 {aweme_id} 的 {quality['quality_label']}...")
+
+        worker = QualityDownloadWorker(
+            self.parser, url, quality.get("backup_urls", []), save_dir, filename
+        )
+        self.quality_download_workers.append(worker)
+        worker.completed.connect(
+            lambda save_path: self.on_selected_quality_download_finished(
+                worker, button, aweme_id, quality.get("ratio", ""), save_path
+            )
+        )
+        worker.failed.connect(
+            lambda error: self.on_selected_quality_download_failed(
+                worker, button, aweme_id, quality.get("ratio", ""), error
+            )
+        )
+        worker.progress.connect(
+            lambda downloaded, total: self.on_file_download_progress(
+                aweme_id, quality.get("ratio", ""), downloaded, total
+            )
+        )
+        self.file_download_progress.setVisible(True)
+        self.download_size_label.setVisible(True)
+        worker.start()
+
+    def on_selected_quality_download_finished(
+        self,
+        worker: QualityDownloadWorker,
+        button: QPushButton,
+        aweme_id: str,
+        ratio: str,
+        save_path: str,
+    ) -> None:
+        """Restore the quality button after a successful direct download."""
+        self._release_quality_download_worker(worker, button)
+        self.file_download_progress.setVisible(False)
+        self.download_size_label.setVisible(False)
+        self.on_download_status_update(aweme_id, ratio, "成功")
+        self.status_label.setText("下载完成")
+        QMessageBox.information(self, "下载成功", f"视频已保存到:\n{save_path}")
+
+    def on_selected_quality_download_failed(
+        self,
+        worker: QualityDownloadWorker,
+        button: QPushButton,
+        aweme_id: str,
+        ratio: str,
+        error: str,
+    ) -> None:
+        """Restore the quality button after a failed direct download."""
+        self._release_quality_download_worker(worker, button)
+        self.file_download_progress.setVisible(False)
+        self.download_size_label.setVisible(False)
+        self.on_download_status_update(aweme_id, ratio, "失败")
+        self.status_label.setText("下载失败")
+        QMessageBox.warning(self, "下载失败", f"错误: {error}")
+
+    def _release_quality_download_worker(
+        self, worker: QualityDownloadWorker, button: QPushButton
+    ) -> None:
+        button.setEnabled(True)
+        if worker in self.quality_download_workers:
+            self.quality_download_workers.remove(worker)
+        worker.deleteLater()
 
     def download_selected_videos(self) -> None:
         """Download selected videos from the table."""
@@ -768,9 +1018,10 @@ class DouyinGUIApp(QMainWindow):
         self.batch_download_worker.progress.connect(self.on_batch_download_progress)
         self.batch_download_worker.finished_signal.connect(self.on_batch_download_finished)
         self.batch_download_worker.status_update.connect(self.on_download_status_update)
+        self.batch_download_worker.file_progress.connect(self.on_file_download_progress)
         self.batch_download_worker.start()
 
-    def on_download_status_update(self, aweme_id: str, status: str) -> None:
+    def on_download_status_update(self, aweme_id: str, ratio: str, status: str) -> None:
         """Update download status for a specific video."""
         for row in range(self.video_table.rowCount()):
             item = self.video_table.item(row, VideoTableColumns.VIDEO_ID)
@@ -785,6 +1036,7 @@ class DouyinGUIApp(QMainWindow):
                     elif status == "下载中...":
                         status_item.setForeground(STATUS_DOWNLOADING)
                 break
+        self._set_quality_button_status(aweme_id, ratio, status)
 
     def on_header_clicked(self, index: int) -> None:
         """Handle table header click for select/deselect all."""
@@ -795,15 +1047,98 @@ class DouyinGUIApp(QMainWindow):
                 item = self.video_table.item(row, VideoTableColumns.SELECT)
                 if item:
                     item.setCheckState(state)
+            return
+
+        sortable_columns = {
+            VideoTableColumns.PUBLISH_TIME,
+            VideoTableColumns.LIKES,
+        }
+        if index not in sortable_columns:
+            return
+
+        previous_order = self._video_sort_orders.get(index)
+        order = (
+            Qt.AscendingOrder
+            if previous_order == Qt.DescendingOrder
+            else Qt.DescendingOrder
+        )
+        self._video_sort_orders[index] = order
+        self.video_table.sortItems(index, order)
 
     def on_batch_download_progress(self, current: int, total: int, message: str) -> None:
         """Update batch download progress."""
         self.download_progress.setValue(current)
         self.status_label.setText(message)
 
+    @staticmethod
+    def _format_file_size(size: int) -> str:
+        """Format a byte count for display in the download controls."""
+        if size < 1024:
+            return f"{size} B"
+        if size < 1024 * 1024:
+            return f"{size / 1024:.1f} KB"
+        return f"{size / 1024 / 1024:.1f} MB"
+
+    def on_file_download_progress(
+        self, aweme_id: str, ratio: str, downloaded_size: int, total_size: int
+    ) -> None:
+        """Show byte progress for the file currently being downloaded."""
+        self.file_download_progress.setVisible(True)
+        self.download_size_label.setVisible(True)
+        if total_size > 0:
+            percent = min(int(downloaded_size * 100 / total_size), 100)
+            size_text = (
+                f"{self._format_file_size(downloaded_size)} / "
+                f"{self._format_file_size(total_size)}"
+            )
+            self.file_download_progress.setRange(0, 100)
+            self.file_download_progress.setValue(percent)
+            self.download_size_label.setText(size_text)
+            self.status_label.setText(f"正在下载 {aweme_id}：{percent}%")
+            row_status = f"下载 {percent}% · {size_text}"
+        else:
+            self.file_download_progress.setRange(0, 0)
+            size_text = f"已下载 {self._format_file_size(downloaded_size)}"
+            self.download_size_label.setText(size_text)
+            self.status_label.setText(f"正在下载 {aweme_id}")
+            row_status = f"下载中 · {size_text}"
+
+        self._set_quality_button_status(aweme_id, ratio, row_status)
+
+        for row in range(self.video_table.rowCount()):
+            id_item = self.video_table.item(row, VideoTableColumns.VIDEO_ID)
+            if id_item and id_item.text() == aweme_id:
+                status_item = self.video_table.item(row, VideoTableColumns.STATUS)
+                if status_item:
+                    status_item.setText(row_status)
+                    status_item.setForeground(STATUS_DOWNLOADING)
+                break
+
+    def _set_quality_button_status(
+        self, aweme_id: str, ratio: str, status: str
+    ) -> None:
+        """Display a task's state directly on its selected quality button."""
+        buttons = self._quality_buttons.get((aweme_id, ratio))
+        if not buttons and not ratio:
+            buttons = next(
+                (
+                    quality_buttons
+                    for (video_id, _), quality_buttons in self._quality_buttons.items()
+                    if video_id == aweme_id
+                ),
+                [],
+            )
+        if not buttons:
+            return
+        button = buttons[0]
+        label = button.property("default_label") or button.text().split("\n", 1)[0]
+        button.setText(f"{label}\n{status}")
+
     def on_batch_download_finished(self, success: int, failed: int, save_dir: str) -> None:
         """Handle batch download completion."""
         self.download_progress.setVisible(False)
+        self.file_download_progress.setVisible(False)
+        self.download_size_label.setVisible(False)
         QMessageBox.information(
             self, "下载完成", f"成功: {success}\n失败: {failed}\n保存目录: {save_dir}"
         )
@@ -829,10 +1164,10 @@ class DouyinGUIApp(QMainWindow):
 
         self.current_sec_user_id = sec_user_id
 
-        self.current_thread = WorkerThread(self.crawler.fetch_user_profile, sec_user_id)
-        self.current_thread.finished.connect(self.on_profile_fetched)
-        self.current_thread.error.connect(self.on_error)
-        self.current_thread.start()
+        self._start_worker(
+            WorkerThread(self.crawler.fetch_user_profile, sec_user_id),
+            self.on_profile_fetched,
+        )
 
     def on_profile_fetched(self, data: dict) -> None:
         """Handle fetched user profile data."""
@@ -931,23 +1266,19 @@ class DouyinGUIApp(QMainWindow):
             self.cursor_history.append(cursor)
 
         if content_type == CONTENT_TYPE_POST:
-            self.current_thread = WorkerThread(
-                self.crawler.fetch_user_post_videos, self.current_sec_user_id, cursor, self.page_size
+            self._start_worker(
+                WorkerThread(
+                    self.crawler.fetch_user_post_videos, self.current_sec_user_id, cursor, self.page_size
+                ),
+                lambda data: self.on_user_content_fetched(data, cursor),
             )
-            self.current_thread.finished.connect(
-                lambda data: self.on_user_content_fetched(data, cursor)
-            )
-            self.current_thread.error.connect(self.on_error)
-            self.current_thread.start()
         elif content_type == CONTENT_TYPE_LIKE:
-            self.current_thread = WorkerThread(
-                self.crawler.fetch_user_like_videos, self.current_sec_user_id, cursor, self.page_size
+            self._start_worker(
+                WorkerThread(
+                    self.crawler.fetch_user_like_videos, self.current_sec_user_id, cursor, self.page_size
+                ),
+                lambda data: self.on_user_content_fetched(data, cursor),
             )
-            self.current_thread.finished.connect(
-                lambda data: self.on_user_content_fetched(data, cursor)
-            )
-            self.current_thread.error.connect(self.on_error)
-            self.current_thread.start()
         else:
             QMessageBox.information(self, "提示", "收藏功能需要用户登录，暂不支持")
 
@@ -1046,12 +1377,10 @@ class DouyinGUIApp(QMainWindow):
 
         self.status_label.setText(f"正在下载视频 {aweme_id}...")
 
-        self.current_thread = WorkerThread(self.crawler.fetch_one_video, aweme_id)
-        self.current_thread.finished.connect(
-            lambda data: self.on_video_fetched_for_download(data, save_dir)
+        self._start_worker(
+            WorkerThread(self.crawler.fetch_one_video, aweme_id),
+            lambda data: self.on_video_fetched_for_download(data, save_dir),
         )
-        self.current_thread.error.connect(self.on_error)
-        self.current_thread.start()
 
     def on_video_fetched_for_download(self, data: dict, save_dir: str) -> None:
         """Handle video data for single video download."""
@@ -1067,7 +1396,12 @@ class DouyinGUIApp(QMainWindow):
                 url = qualities[0]["url"]
                 filename = f"{aweme_id}_{desc}.mp4" if desc else f"{aweme_id}.mp4"
                 try:
-                    self.parser.download_video(url, save_dir, filename)
+                    self.parser.download_video(
+                        url,
+                        save_dir,
+                        filename,
+                        backup_urls=qualities[0].get("backup_urls", []),
+                    )
                     QMessageBox.information(self, "下载成功", f"视频已保存到:\n{save_dir}")
                     self.status_label.setText("下载完成")
                 except Exception as e:
@@ -1098,10 +1432,10 @@ class DouyinGUIApp(QMainWindow):
             QMessageBox.warning(self, "警告", "请输入直播间链接")
             return
 
-        self.current_thread = WorkerThread(self.crawler.fetch_live_info, url)
-        self.current_thread.finished.connect(self.on_live_info_fetched)
-        self.current_thread.error.connect(self.on_error)
-        self.current_thread.start()
+        self._start_worker(
+            WorkerThread(self.crawler.fetch_live_info, url),
+            self.on_live_info_fetched,
+        )
 
     def on_live_info_fetched(self, data: dict) -> None:
         """Handle fetched live stream information."""
@@ -1122,10 +1456,10 @@ class DouyinGUIApp(QMainWindow):
             QMessageBox.warning(self, "警告", "无法提取视频ID")
             return
 
-        self.current_thread = WorkerThread(self.crawler.fetch_video_comments, aweme_id, count)
-        self.current_thread.finished.connect(self.on_comments_fetched)
-        self.current_thread.error.connect(self.on_error)
-        self.current_thread.start()
+        self._start_worker(
+            WorkerThread(self.crawler.fetch_video_comments, aweme_id, count),
+            self.on_comments_fetched,
+        )
 
     def on_comments_fetched(self, data: dict) -> None:
         """Handle fetched comments data."""
@@ -1150,10 +1484,10 @@ class DouyinGUIApp(QMainWindow):
 
     def fetch_hot_list(self) -> None:
         """Fetch Douyin hot list."""
-        self.current_thread = WorkerThread(self.crawler.fetch_hot_list)
-        self.current_thread.finished.connect(self.on_hot_list_fetched)
-        self.current_thread.error.connect(self.on_error)
-        self.current_thread.start()
+        self._start_worker(
+            WorkerThread(self.crawler.fetch_hot_list),
+            self.on_hot_list_fetched,
+        )
 
     def on_hot_list_fetched(self, data: dict) -> None:
         """Handle fetched hot list data."""

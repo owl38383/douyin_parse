@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import os
+import json
 import re
 import time
-from typing import Optional
+from typing import Callable, Optional
 
 import requests
 
@@ -162,10 +163,7 @@ class VideoParser:
     def extract_video_qualities(data: dict) -> list[dict]:
         aweme = data.get("aweme_detail") or {}
         video = aweme.get("video") or {}
-        play_addr = video.get("play_addr") or {}
         bit_rate_list = video.get("bit_rate") or []
-        uri = play_addr.get("uri")
-        url_list = play_addr.get("url_list") or []
 
         qualities: list[dict] = []
 
@@ -176,103 +174,121 @@ class VideoParser:
 
                 play_addr_br = bit_rate_info.get("play_addr") or {}
                 url_list_br = play_addr_br.get("url_list") or []
-                bit_rate = bit_rate_info.get("bit_rate", 0)
-                gear_name = bit_rate_info.get("gear_name", "")
+                if not url_list_br:
+                    play_addr_list = bit_rate_info.get("playAddr") or []
+                    if isinstance(play_addr_list, list):
+                        url_list_br = [
+                            item["src"]
+                            for item in play_addr_list
+                            if isinstance(item, dict) and isinstance(item.get("src"), str)
+                        ]
+                bit_rate = bit_rate_info.get("bit_rate", bit_rate_info.get("bitRate", 0))
+                gear_name = bit_rate_info.get("gear_name", bit_rate_info.get("gearName", ""))
 
-                ratio = ""
-                quality_type = bit_rate_info.get("quality_type")
-                if isinstance(quality_type, dict):
-                    ratio = quality_type.get("name", "")
-                elif isinstance(quality_type, (int, str)):
-                    quality_str = str(quality_type)
-                    ratio_match = re.search(r"(\d+p)", quality_str.lower())
-                    if ratio_match:
-                        ratio = ratio_match.group(1)
-
-                if not ratio and gear_name:
-                    ratio_match = re.search(r"(\d+p)", gear_name.lower())
-                    if ratio_match:
-                        ratio = ratio_match.group(1)
-
-                if not ratio:
-                    if bit_rate >= 2000000:
-                        ratio = "1080p"
-                    elif bit_rate >= 1000000:
-                        ratio = "720p"
-                    elif bit_rate >= 500000:
-                        ratio = "540p"
-                    else:
-                        ratio = "480p"
-
-                if url_list_br:
-                    for url in url_list_br:
-                        nwm_url = url.replace("playwm", "play")
-                        quality_label = (
-                            f"{ratio} ({bit_rate // 1000}Kbps)"
-                            if bit_rate
-                            else ratio
-                        )
-                        qualities.append(
-                            {
-                                "url": nwm_url,
-                                "ratio": ratio,
-                                "bit_rate": bit_rate,
-                                "quality_label": quality_label,
-                                "gear_name": gear_name,
-                            }
-                        )
-
-        if not qualities and url_list:
-            for url in url_list:
-                nwm_url = url.replace("playwm", "play")
-                ratio_match = re.search(r"ratio=(\d+p)", url.lower())
-                ratio = ratio_match.group(1) if ratio_match else "1080p"
-                qualities.append(
-                    {
-                        "url": nwm_url,
-                        "ratio": ratio,
-                        "bit_rate": 0,
-                        "quality_label": ratio,
-                        "gear_name": "",
-                    }
+                ratio = VideoParser._extract_quality_ratio(
+                    bit_rate_info, play_addr_br, gear_name
                 )
 
-        if not qualities and uri:
-            for ratio in ["1080p", "720p", "540p", "480p", "360p"]:
-                nwm_url = (
-                    f"https://aweme.snssdk.com/aweme/v1/play/"
-                    f"?video_id={uri}&ratio={ratio}&line=0"
-                )
-                qualities.append(
-                    {
-                        "url": nwm_url,
-                        "ratio": ratio,
-                        "bit_rate": 0,
-                        "quality_label": ratio,
-                        "gear_name": "",
-                    }
-                )
+                candidates = VideoParser._prioritize_video_urls(url_list_br)
+                if candidates:
+                    quality_label = (
+                        f"{ratio} ({bit_rate // 1000}Kbps)"
+                        if bit_rate
+                        else ratio
+                    )
+                    qualities.append(
+                        {
+                            "url": candidates[0],
+                            "backup_urls": candidates[1:],
+                            "ratio": ratio,
+                            "bit_rate": bit_rate,
+                            "quality_label": quality_label,
+                            "gear_name": gear_name,
+                        }
+                    )
 
+        # ``bit_rate`` can include MP4 and DASH variants of one resolution.
+        # Present one option per resolution: the variant with the highest bitrate.
+        best_by_ratio: dict[str, dict] = {}
+        for quality in qualities:
+            ratio = quality["ratio"]
+            existing = best_by_ratio.get(ratio)
+            if existing is None or quality["bit_rate"] > existing["bit_rate"]:
+                best_by_ratio[ratio] = quality
+
+        def sort_key(quality: dict) -> tuple[int, int]:
+            ratio_match = re.fullmatch(r"(\d{3,4})p", quality["ratio"])
+            resolution = int(ratio_match.group(1)) if ratio_match else 0
+            return (resolution, quality["bit_rate"])
+
+        return sorted(best_by_ratio.values(), key=sort_key, reverse=True)
+
+    @staticmethod
+    def _prioritize_video_urls(urls: list[object]) -> list[str]:
+        """Normalize and rank CDN URLs within one quality tier.
+
+        URLs in a single ``url_list`` are CDN mirrors of the same bitrate, not
+        separate quality options.  Prefer a v3-web mirror when supplied, then
+        retain every remaining URL as a download fallback without changing its
+        host or signature.
+        """
+        normalized_urls: list[str] = []
         seen_urls: set[str] = set()
-        unique_qualities: list[dict] = []
-        for q in qualities:
-            if q["url"] not in seen_urls:
-                seen_urls.add(q["url"])
-                unique_qualities.append(q)
+        for url in urls:
+            if not isinstance(url, str) or not url:
+                continue
+            normalized_url = url.replace("playwm", "play")
+            if normalized_url not in seen_urls:
+                seen_urls.add(normalized_url)
+                normalized_urls.append(normalized_url)
 
-        def sort_key(q: dict) -> tuple[int, int]:
-            ratio_order = {
-                "1080p": 5,
-                "720p": 4,
-                "540p": 3,
-                "480p": 2,
-                "360p": 1,
-            }
-            return (q["bit_rate"], ratio_order.get(q["ratio"], 0))
+        preferred_urls = [url for url in normalized_urls if "v3-web" in url]
+        other_urls = [url for url in normalized_urls if "v3-web" not in url]
+        return preferred_urls + other_urls
 
-        unique_qualities.sort(key=sort_key, reverse=True)
+    @staticmethod
+    def _extract_quality_ratio(
+        bit_rate_info: dict, address: dict, gear_name: str = ""
+    ) -> str:
+        """Read a quality label from detail metadata without inferring from bitrate."""
+        quality_type = bit_rate_info.get(
+            "quality_type", bit_rate_info.get("qualityType")
+        )
+        if isinstance(quality_type, dict):
+            name = quality_type.get("name")
+            if isinstance(name, str):
+                match = re.search(r"(\d{3,4}p)", name.lower())
+                if match:
+                    return match.group(1)
 
-        return unique_qualities
+        metadata_texts = [gear_name, address.get("url_key", "")]
+        video_extra = bit_rate_info.get("video_extra")
+        if isinstance(video_extra, str):
+            try:
+                definition = json.loads(video_extra).get("definition", "")
+                if isinstance(definition, str):
+                    metadata_texts.append(definition)
+            except json.JSONDecodeError:
+                pass
+
+        for text in metadata_texts:
+            if not isinstance(text, str):
+                continue
+            match = re.search(r"(?:^|_)(\d{3,4})(?:p|_)(?:\d|$)?", text.lower())
+            if not match:
+                match = re.search(r"(\d{3,4})p", text.lower())
+            if match:
+                return f"{match.group(1)}p"
+
+        width = address.get("width")
+        height = address.get("height")
+        if isinstance(width, int) and isinstance(height, int) and width and height:
+            short_side = min(width, height)
+            standard_definitions = {360, 480, 540, 720, 864, 960, 1080, 1440, 2160}
+            if short_side in standard_definitions:
+                return f"{short_side}p"
+
+        return "unknown"
 
     @staticmethod
     def extract_video_meta(data: dict) -> dict:
@@ -322,6 +338,8 @@ class VideoParser:
         save_dir: str,
         filename: Optional[str] = None,
         quality_index: int = 0,
+        backup_urls: Optional[list[str]] = None,
+        progress_callback: Optional[Callable[[int, int], None]] = None,
     ) -> str:
         if not os.path.exists(save_dir):
             os.makedirs(save_dir)
@@ -338,15 +356,44 @@ class VideoParser:
         if self.cookie:
             headers["Cookie"] = self.cookie
 
-        response = requests.get(url, headers=headers, stream=True, timeout=30)
-        response.raise_for_status()
+        candidate_urls = [url, *(backup_urls or [])]
+        last_error: Optional[Exception] = None
+        temp_path = f"{save_path}.part"
 
-        with open(save_path, "wb") as f:
-            for chunk in response.iter_content(chunk_size=8192):
-                if chunk:
-                    f.write(chunk)
+        for candidate_url in candidate_urls:
+            try:
+                response = requests.get(
+                    candidate_url, headers=headers, stream=True, timeout=30
+                )
+                response.raise_for_status()
+                try:
+                    total_size = int(
+                        getattr(response, "headers", {}).get("content-length", 0)
+                    )
+                except (TypeError, ValueError):
+                    total_size = 0
+                downloaded_size = 0
+                if progress_callback:
+                    progress_callback(downloaded_size, total_size)
 
-        return save_path
+                with open(temp_path, "wb") as file:
+                    for chunk in response.iter_content(chunk_size=8192):
+                        if chunk:
+                            file.write(chunk)
+                            downloaded_size += len(chunk)
+                            if progress_callback:
+                                progress_callback(downloaded_size, total_size)
+
+                os.replace(temp_path, save_path)
+                return save_path
+            except Exception as error:
+                last_error = error
+                if os.path.exists(temp_path):
+                    os.remove(temp_path)
+
+        if last_error is not None:
+            raise last_error
+        raise ValueError("没有可用的视频下载地址")
 
     def download_images(
         self, image_urls: list[str], save_dir: str, is_live: bool = False
