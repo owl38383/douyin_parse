@@ -163,7 +163,12 @@ class VideoParser:
     def extract_video_qualities(data: dict) -> list[dict]:
         aweme = data.get("aweme_detail") or {}
         video = aweme.get("video") or {}
-        bit_rate_list = video.get("bit_rate") or []
+        bit_rate_list: list[object] = []
+        for field in ("bit_rate", "bitRate", "bitRateList"):
+            value = video.get(field)
+            if isinstance(value, list) and value:
+                bit_rate_list = value
+                break
 
         qualities: list[dict] = []
 
@@ -173,6 +178,8 @@ class VideoParser:
                     continue
 
                 play_addr_br = bit_rate_info.get("play_addr") or {}
+                if not isinstance(play_addr_br, dict):
+                    play_addr_br = {}
                 url_list_br = play_addr_br.get("url_list") or []
                 if not url_list_br:
                     play_addr_list = bit_rate_info.get("playAddr") or []
@@ -188,19 +195,26 @@ class VideoParser:
                 ratio = VideoParser._extract_quality_ratio(
                     bit_rate_info, play_addr_br, gear_name
                 )
+                resolution = VideoParser._extract_resolution(
+                    play_addr_br, bit_rate_info
+                )
 
                 candidates = VideoParser._prioritize_video_urls(url_list_br)
                 if candidates:
+                    display_resolution = resolution or ratio
                     quality_label = (
-                        f"{ratio} ({bit_rate // 1000}Kbps)"
+                        f"{display_resolution} ({bit_rate // 1000}Kbps)"
                         if bit_rate
-                        else ratio
+                        else display_resolution
                     )
+                    if gear_name == "verified_original":
+                        quality_label = f"{quality_label} · 原画探测"
                     qualities.append(
                         {
                             "url": candidates[0],
                             "backup_urls": candidates[1:],
                             "ratio": ratio,
+                            "resolution": resolution,
                             "bit_rate": bit_rate,
                             "quality_label": quality_label,
                             "gear_name": gear_name,
@@ -208,20 +222,55 @@ class VideoParser:
                     )
 
         # ``bit_rate`` can include MP4 and DASH variants of one resolution.
-        # Present one option per resolution: the variant with the highest bitrate.
+        # Keep the highest bitrate option per resolution while preserving the
+        # requested global bitrate order for the recommended first option.
         best_by_ratio: dict[str, dict] = {}
         for quality in qualities:
-            ratio = quality["ratio"]
-            existing = best_by_ratio.get(ratio)
+            # Some providers put a long-side value in ``gear_name`` (for
+            # example ``1920p`` for a 1080×1920 portrait video).  Actual
+            # source pixels are the reliable definition of one resolution.
+            resolution_key = quality["resolution"] or quality["ratio"]
+            existing = best_by_ratio.get(resolution_key)
             if existing is None or quality["bit_rate"] > existing["bit_rate"]:
-                best_by_ratio[ratio] = quality
+                best_by_ratio[resolution_key] = quality
 
-        def sort_key(quality: dict) -> tuple[int, int]:
-            ratio_match = re.fullmatch(r"(\d{3,4})p", quality["ratio"])
-            resolution = int(ratio_match.group(1)) if ratio_match else 0
-            return (resolution, quality["bit_rate"])
+        if best_by_ratio:
+            return sorted(
+                best_by_ratio.values(),
+                key=lambda quality: int(quality.get("bit_rate") or 0),
+                reverse=True,
+            )
 
-        return sorted(best_by_ratio.values(), key=sort_key, reverse=True)
+        fallback_urls = VideoParser._fallback_video_urls(video)
+        if not fallback_urls:
+            return []
+
+        resolution = VideoParser._extract_resolution(video, video)
+        ratio = VideoParser._extract_quality_ratio({}, video)
+        return [{
+            "url": fallback_urls[0],
+            "backup_urls": fallback_urls[1:],
+            "ratio": ratio,
+            "resolution": resolution,
+            "bit_rate": 0,
+            "quality_label": f"{resolution or ratio}（推荐地址）",
+            "gear_name": "fallback",
+        }]
+
+    @staticmethod
+    def _extract_resolution(address: dict, bit_rate_info: dict) -> str:
+        """Return the source pixel dimensions for one bitrate option."""
+        for source in (address, bit_rate_info):
+            width = source.get("width")
+            height = source.get("height")
+            if (
+                isinstance(width, int)
+                and isinstance(height, int)
+                and width > 0
+                and height > 0
+            ):
+                return f"{width}×{height}"
+        return ""
 
     @staticmethod
     def _prioritize_video_urls(urls: list[object]) -> list[str]:
@@ -242,9 +291,43 @@ class VideoParser:
                 seen_urls.add(normalized_url)
                 normalized_urls.append(normalized_url)
 
-        preferred_urls = [url for url in normalized_urls if "v3-web" in url]
-        other_urls = [url for url in normalized_urls if "v3-web" not in url]
-        return preferred_urls + other_urls
+        v3_urls = [url for url in normalized_urls if "v3-web" in url]
+        v26_urls = [
+            re.sub(r"://[^/]+", "://v26-luna.douyinvod.com", url, count=1)
+            for url in normalized_urls
+            if "v26-web" in url
+        ]
+        other_urls = [
+            url for url in normalized_urls
+            if "v3-web" not in url and "v26-web" not in url
+        ]
+
+        ranked_urls: list[str] = []
+        for url in v3_urls + v26_urls + other_urls:
+            if url not in ranked_urls:
+                ranked_urls.append(url)
+        return ranked_urls
+
+    @staticmethod
+    def _fallback_video_urls(video: dict) -> list[str]:
+        """Return old-format playback URLs only when bitrate tiers are unavailable."""
+        raw_urls: list[object] = []
+        play_api = video.get("playApi") or video.get("play_api")
+        if isinstance(play_api, str):
+            raw_urls.append(play_api)
+
+        play_addr = video.get("play_addr") or {}
+        if isinstance(play_addr, dict):
+            url_list = play_addr.get("url_list") or []
+            if isinstance(url_list, list):
+                raw_urls.extend(url_list)
+
+        uri = video.get("uri")
+        if isinstance(uri, str) and uri:
+            raw_urls.append(
+                f"https://aweme.snssdk.com/aweme/v1/play/?video_id={uri}&ratio=720p&line=0"
+            )
+        return VideoParser._prioritize_video_urls(raw_urls)
 
     @staticmethod
     def _extract_quality_ratio(

@@ -51,7 +51,7 @@ async def extract_webcast_id(
     url: str = Query(..., description="直播间URL")
 ):
     try:
-        webcast_id = await crawler.extract_webcast_id(url)
+        webcast_id = crawler.extract_webcast_id(url)
         return ResponseModel(code=200, router=request.url.path, data={"webcast_id": webcast_id})
     except Exception as e:
         raise HTTPException(status_code=400, detail=ErrorResponseModel(

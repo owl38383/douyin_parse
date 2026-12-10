@@ -8,7 +8,9 @@ __pycache__/
 *.egg-info/
 dist/
 build/
+deployment/
 *.spec
+nuitka-crash-report.xml
 
 # 配置文件（包含敏感信息）
 config.json

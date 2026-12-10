@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
-from typing import Optional
-from urllib.parse import urlencode, quote
+import re
+from typing import Any, Optional
+from urllib.parse import urlencode, quote, unquote
 
 from .base import BaseCrawler
-from ..algorithm import ABogus, XBogus, AwemeIdFetcher, SecUserIdFetcher
+from ..algorithm import (
+    ABogus,
+    XBogus,
+    AwemeIdFetcher,
+    SecUserIdFetcher,
+    WebCastIdFetcher,
+)
 from ..config import Config
 
 DEFAULT_PARAMS: dict[str, str] = {
@@ -41,6 +48,12 @@ class DouyinAPICrawler:
         self.cookie = self.config.get(
             "TokenManager.douyin.headers.Cookie", ""
         )
+        configured_ms_token = self.config.get(
+            "TokenManager.douyin.msToken.value", ""
+        )
+        self.ms_token = str(configured_ms_token or "").strip()
+        if not self.ms_token:
+            self.ms_token = self._extract_ms_token_from_cookie(self.cookie)
 
         self.base_urls = {
             "douyin": "https://www.douyin.com",
@@ -83,33 +96,48 @@ class DouyinAPICrawler:
             headers["Cookie"] = cookie
         return headers
 
+    @staticmethod
+    def _extract_ms_token_from_cookie(cookie: str) -> str:
+        """Read msToken from a browser Cookie string without logging it."""
+        match = re.search(r"(?:^|;\s*)msToken=([^;]*)", cookie or "")
+        return unquote(match.group(1)).strip() if match else ""
+
+    def _with_ms_token(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Return request parameters with the current user-session msToken."""
+        request_params = params.copy()
+        if self.ms_token and not request_params.get("msToken"):
+            request_params["msToken"] = self.ms_token
+        return request_params
+
     def _build_url_with_abogus(
         self, endpoint: str, params: dict[str, str]
     ) -> str:
+        request_params = self._with_ms_token(params)
         try:
             abogus = ABogus()
-            params_copy = params.copy()
-            params_copy["msToken"] = ""
-            a_bogus = abogus.get_value(params_copy)
-            params["a_bogus"] = quote(a_bogus, safe="")
+            a_bogus = abogus.get_value(request_params)
+            request_params["a_bogus"] = quote(a_bogus, safe="")
         except Exception:
             pass
 
         separator = "&" if "?" in endpoint else "?"
-        return f"{endpoint}{separator}{urlencode(params)}"
+        return f"{endpoint}{separator}{urlencode(request_params)}"
 
     def _build_url_with_xbogus(
         self, endpoint: str, params: dict[str, str]
     ) -> str:
+        request_params = self._with_ms_token(params)
         try:
-            param_str = "&".join([f"{k}={v}" for k, v in params.items()])
+            param_str = "&".join(
+                [f"{k}={v}" for k, v in request_params.items()]
+            )
             xbogus = XBogus(self.user_agent)
             xb_result = xbogus.getXBogus(param_str)
             separator = "&" if "?" in endpoint else "?"
             return f"{endpoint}{separator}{param_str}&X-Bogus={xb_result[1]}"
         except Exception:
             separator = "&" if "?" in endpoint else "?"
-            return f"{endpoint}{separator}{urlencode(params)}"
+            return f"{endpoint}{separator}{urlencode(request_params)}"
 
     async def fetch_one_video(self, aweme_id: str) -> dict:
         params = {**DEFAULT_PARAMS, "aweme_id": aweme_id}
@@ -118,6 +146,94 @@ class DouyinAPICrawler:
 
         async with BaseCrawler(crawler_headers=headers) as crawler:
             return await crawler.fetch_get_json(url)
+
+    @staticmethod
+    def _pick_highest_bit_rate_entry(video: dict[str, Any]) -> tuple[dict, dict]:
+        """Return the most detailed official bitrate entry and its play address."""
+        entries = video.get("bit_rate") if isinstance(video, dict) else None
+        best: tuple[tuple[int, int, int], dict, dict] | None = None
+        for entry in entries if isinstance(entries, list) else []:
+            if not isinstance(entry, dict):
+                continue
+            address = entry.get("play_addr")
+            if not isinstance(address, dict) or not address.get("uri"):
+                continue
+            try:
+                width = int(address.get("width") or entry.get("width") or 0)
+                height = int(address.get("height") or entry.get("height") or 0)
+                bit_rate = int(entry.get("bit_rate") or 0)
+            except (TypeError, ValueError):
+                continue
+            score = (min(width, height), width * height, bit_rate)
+            if best is None or score > best[0]:
+                best = (score, entry, address)
+        return (best[1], best[2]) if best else ({}, {})
+
+    async def probe_larger_original(self, aweme_id: str) -> dict[str, Any] | None:
+        """Return official highest metadata and an optional larger original source.
+
+        The method deliberately never treats a successful redirect as proof of
+        original quality.  It promotes the candidate only when its reported
+        byte size exceeds the selected official highest-quality bitrate track.
+        """
+        detail_response = await self.fetch_one_video(aweme_id)
+        aweme = detail_response.get("aweme_detail")
+        if not isinstance(aweme, dict):
+            return None
+        video = aweme.get("video")
+        if not isinstance(video, dict):
+            return None
+
+        entry, address = self._pick_highest_bit_rate_entry(video)
+        highest = {
+            "width": address.get("width"),
+            "height": address.get("height"),
+            "bit_rate": entry.get("bit_rate", 0),
+        }
+        source_uri = address.get("uri") or video.get("play_addr", {}).get("uri")
+        try:
+            current_size = int(address.get("data_size") or entry.get("data_size") or 0)
+        except (TypeError, ValueError):
+            current_size = 0
+        if not isinstance(source_uri, str) or not source_uri or current_size <= 0:
+            return {"highest": highest, "original": None}
+
+        params = {
+            **DEFAULT_PARAMS,
+            "video_id": source_uri,
+            "ratio": "default",
+            "line": "0",
+            "is_play_url": "1",
+            "watermark": "0",
+            "source": "PackSourceEnum_PUBLISH",
+        }
+        play_url = self._build_url_with_abogus(
+            "https://www.douyin.com/aweme/v1/play/", params
+        )
+        async with BaseCrawler(crawler_headers=self._get_headers(), timeout=10) as crawler:
+            probe = await crawler.probe_content_length(play_url)
+        if not probe:
+            return {"highest": highest, "original": None}
+
+        candidate_url, candidate_size = probe
+        if candidate_size <= current_size:
+            return {"highest": highest, "original": None}
+        duration = video.get("duration", 0)
+        try:
+            duration_ms = int(duration)
+            bit_rate = int(candidate_size * 8 * 1000 / duration_ms) if duration_ms > 0 else 0
+        except (TypeError, ValueError, ZeroDivisionError):
+            bit_rate = 0
+        return {
+            "highest": highest,
+            "original": {
+                "url": candidate_url,
+                "size": candidate_size,
+                "bit_rate": bit_rate,
+                "width": address.get("width"),
+                "height": address.get("height"),
+            },
+        }
 
     async def fetch_user_post_videos(
         self, sec_user_id: str, max_cursor: int = 0, count: int = 20
@@ -135,7 +251,10 @@ class DouyinAPICrawler:
             "cut_version": "1",
             "publish_video_strategy_type": "2",
         }
-        url = self._build_url_with_abogus(self.endpoints["user_post"], params)
+        # Use the signing flow already accepted by the user-profile request.
+        # The previous a_bogus request produced the empty response shown in
+        # the user-content screen, which then failed JSON decoding.
+        url = self._build_url_with_xbogus(self.endpoints["user_post"], params)
         headers = self._get_headers()
 
         async with BaseCrawler(crawler_headers=headers) as crawler:
@@ -145,7 +264,7 @@ class DouyinAPICrawler:
         self, sec_user_id: str, max_cursor: int = 0, count: int = 20
     ) -> dict:
         params = {**DEFAULT_PARAMS, "sec_user_id": sec_user_id, "max_cursor": max_cursor, "count": count}
-        url = self._build_url_with_abogus(self.endpoints["user_like"], params)
+        url = self._build_url_with_xbogus(self.endpoints["user_like"], params)
         headers = self._get_headers()
 
         async with BaseCrawler(crawler_headers=headers) as crawler:
@@ -217,7 +336,21 @@ class DouyinAPICrawler:
         async with BaseCrawler(crawler_headers=headers) as crawler:
             return await crawler.fetch_get_json(url)
 
+    @staticmethod
+    def extract_webcast_id(value: str) -> str:
+        """Return the webcast ID from a live-room URL or a raw numeric ID."""
+        candidate = value.strip()
+        if candidate.isdigit():
+            return candidate
+
+        webcast_id = WebCastIdFetcher.get_webcast_id(candidate)
+        if not webcast_id:
+            raise ValueError("无法从直播间链接中提取直播间 ID")
+        return webcast_id
+
     async def fetch_live_info(self, webcast_id: str) -> dict:
+        """Fetch a live room using either its URL or its webcast ID."""
+        webcast_id = self.extract_webcast_id(webcast_id)
         params = {
             "aid": "6383",
             "app_name": "douyin_web",

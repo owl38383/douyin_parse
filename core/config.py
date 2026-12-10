@@ -42,6 +42,10 @@ class Config:
                     },
                     "proxies": {"http": None, "https": None},
                     "msToken": {
+                        # A current token copied from the user's own Douyin
+                        # browser session.  It is intentionally empty by
+                        # default and may also be obtained from Cookie.
+                        "value": "",
                         "url": (
                             "https://www.douyin.com/passport/general/"
                             "login_guides/verify/?created_sdk_version=2.2.7-beta.6"
@@ -72,6 +76,8 @@ class Config:
                 "timeout": 10,
                 "max_pages": 20,
                 "default_count": 20,
+                "try_original_quality": True,
+                "download_quality": "highest",
             },
         }
 
